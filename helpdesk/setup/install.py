@@ -254,14 +254,15 @@ def ensure_customer_roles_have_no_desk_access():
 
 
 def set_portal_defaults(overwrite=False):
-    """Point the portal at helpdesk. Installing claims the settings outright;
+    """Set the portal defaults. Installing claims the settings outright;
     the upgrade patch only fills what a site left empty.
 
     Writes straight into the Single rather than saving the document. A save
     also validates the portal menu rows, and a row left behind by a deleted
     doctype fails that validation and takes the whole migration down.
     """
-    defaults = {"default_role": "HD Customer", "default_portal_home": "/helpdesk"}
+    # No default_portal_home: Frappe applies it to every user without a role home page, which sent employees to /helpdesk. HD Customer roles carry home_page=/helpdesk instead.
+    defaults = {"default_role": "HD Customer"}
     if overwrite:
         to_set = defaults
     else:
