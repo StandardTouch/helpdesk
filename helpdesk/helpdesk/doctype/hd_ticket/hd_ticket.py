@@ -55,7 +55,7 @@ from ..hd_service_level_agreement.utils import get_sla
 from .customer_edit_controller import CustomerEditController
 from .ticket_origin import resolve_ticket_origin
 
-customer_not_allowed_fields = ["customer"]
+customer_not_allowed_fields = ["customer", "source"]
 
 
 class HDTicket(Document, CustomerEditController):
@@ -159,7 +159,7 @@ class HDTicket(Document, CustomerEditController):
     def handle_email_feedback(self):
         if (
             self.is_new()
-            or self.via_customer_portal
+            or self.source != "Email"
             or self.feedback_rating
             or not self.has_value_changed("status")
             or not self.key
@@ -181,7 +181,7 @@ class HDTicket(Document, CustomerEditController):
         if not send_feedback_email:
             return
 
-        last_communication = self.get_last_communication()
+        in_reply_to = self._last_threadable_communication()
 
         url = f"{frappe.utils.get_url()}/ticket-feedback/new?key={self.key}"
         feedback_email_content = frappe.db.get_single_value(
@@ -191,7 +191,7 @@ class HDTicket(Document, CustomerEditController):
         try:
             frappe.sendmail(
                 recipients=[self.raised_by],
-                subject=f"Re: {self.subject}",
+                subject=self.get_reply_subject(in_reply_to),
                 message=self._get_rendered_template(
                     feedback_email_content,
                     default_feedback_email_content,
@@ -200,7 +200,7 @@ class HDTicket(Document, CustomerEditController):
                 reference_doctype="HD Ticket",
                 reference_name=self.name,
                 now=self.instantly_send_email(),
-                in_reply_to=last_communication.name if last_communication else None,
+                in_reply_to=in_reply_to,
                 email_headers={"X-Auto-Generated": "hd-email-feedback"},
             )
             frappe.msgprint(_("Feedback email has been sent to the customer"))
@@ -220,11 +220,7 @@ class HDTicket(Document, CustomerEditController):
         send_ack_email = frappe.db.get_single_value(
             "HD Settings", "send_acknowledgement_email"
         )
-        if (
-            not self.via_customer_portal
-            and not frappe.flags.initial_sync
-            and send_ack_email
-        ):
+        if self.source == "Email" and not frappe.flags.initial_sync and send_ack_email:
             self.send_acknowledgement_email()
 
     def capture_ticket_created_telemetry_events(self):
@@ -232,9 +228,9 @@ class HDTicket(Document, CustomerEditController):
             return
 
         capture_event("ticket_created")
-        if not self.via_customer_portal:
+        if self.source == "Email":
             capture_event("ticket_created_via_email")
-        if self.via_customer_portal and not is_agent():
+        if self.source == "Portal" and not is_agent():
             capture_event("ticket_created_via_customer")
 
         if self.ticket_split_from:
@@ -385,7 +381,7 @@ class HDTicket(Document, CustomerEditController):
             elif (
                 len(contact_customers) > 1
                 and not is_agent()
-                and self.via_customer_portal
+                and self.source == "Portal"
             ):
                 frappe.throw(
                     _(
@@ -614,6 +610,11 @@ class HDTicket(Document, CustomerEditController):
             order_by="creation desc",
         )
 
+    def get_reply_subject(self, in_reply_to: str | None) -> str:
+        """`Re:` only with a parent to thread on; spam filters flag a `Re:` without
+        In-Reply-To as a fake reply."""
+        return f"Re: {self.subject}" if in_reply_to else self.subject
+
     def last_communication_email(self):
         if not (communication := self.get_last_communication()):
             return
@@ -725,7 +726,8 @@ class HDTicket(Document, CustomerEditController):
             )
         skip_email_workflow = self.skip_email_workflow()
         medium = "" if skip_email_workflow else "Email"
-        subject = f"Re: {self.subject}"
+        in_reply_to = self._last_threadable_communication()
+        subject = self.get_reply_subject(in_reply_to)
         from_email_id = from_email.get("email_id") if from_email else None
         email_account_name = from_email.get("email_account") if from_email else None
         sender = from_email_id or frappe.session.user
@@ -761,10 +763,9 @@ class HDTicket(Document, CustomerEditController):
                 "sent_or_received": "Sent",
                 "status": "Linked",
                 "subject": subject,
+                "in_reply_to": in_reply_to,
             }
         )
-
-        communication.in_reply_to = self._last_threadable_communication()
 
         # Each reply needs its own id so the next reply can point at it. Saved after
         # the send below, not here.
@@ -800,7 +801,7 @@ class HDTicket(Document, CustomerEditController):
 
         reply_to_email = sender_email.email_id
         rendered_template: str | None = None
-        if self.via_customer_portal:
+        if self.source == "Portal":
             email_content = frappe.db.get_single_value(
                 "HD Settings", "reply_via_agent_email_content"
             )
@@ -961,7 +962,8 @@ class HDTicket(Document, CustomerEditController):
         try:
             frappe.sendmail(
                 recipients=recipients,
-                subject=f"Re: {self.subject} - #{self.name}",
+                # a notice, not a reply to a mail the agents got, so no `Re:`
+                subject=_("New reply on {0} (#{1})").format(self.subject, self.name),
                 message=self._get_rendered_template(
                     email_content,
                     default_email_content,
@@ -1414,10 +1416,7 @@ class HDTicket(Document, CustomerEditController):
 
     @staticmethod
     def filter_standard_fields(fields):
-        for f in fields:
-            if f["name"] in customer_not_allowed_fields:
-                fields.remove(f)
-        return fields
+        return [f for f in fields if f["name"] not in customer_not_allowed_fields]
 
     def notify_customers(self):
         ping_customers(self)

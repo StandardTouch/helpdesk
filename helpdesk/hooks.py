@@ -63,7 +63,13 @@ website_route_rules = [
         "from_route": "/helpdesk/<path:app_path>",
         "to_route": "helpdesk",
     },
+    {
+        "from_route": "/help/articles/<name>.md",
+        "to_route": "help-article-markdown",
+    },
 ]
+
+page_renderer = ["helpdesk.api.knowledge_base.ArticleMarkdownPage"]
 
 # The old customer portal's URLs keep working through these.
 website_redirects = [
@@ -222,7 +228,8 @@ ignore_links_on_delete = [
 # setup wizard
 # setup_wizard_requires = "assets/helpdesk/js/setup_wizard.js"
 # setup_wizard_stages = "helpdesk.setup.setup_wizard.get_setup_stages"
-setup_wizard_complete = "helpdesk.setup.setup_wizard.setup_complete"
+setup_wizard_success = "helpdesk.setup.setup_wizard.setup_complete"
+setup_wizard_auto_complete = True
 
 
 # Testing

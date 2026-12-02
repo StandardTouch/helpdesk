@@ -11,6 +11,7 @@
         <TrialBanner
           v-if="isFCSite && !isCloudSettingsAvailable()"
           :isSidebarCollapsed="isCollapsed"
+          :afterUpgrade="() => capture('upgrade_plan_from_trial_banner')"
         />
         <GettingStartedBanner
           v-if="showOnboardingBanner"
@@ -23,6 +24,10 @@
         />
         <TicketFieldPermissionBanner
           v-if="isBannerVisible('ticket_field_permission')"
+          :isSidebarCollapsed="isCollapsed"
+        />
+        <TicketSourceBanner
+          v-if="isBannerVisible('ticket_source')"
           :isSidebarCollapsed="isCollapsed"
         />
       </div>
@@ -70,6 +75,7 @@ import {
 } from "@/components/icons";
 import CustomerPortalPermissionBanner from "@/components/banners/CustomerPortalPermissionBanner.vue";
 import TicketFieldPermissionBanner from "@/components/banners/TicketFieldPermissionBanner.vue";
+import TicketSourceBanner from "@/components/banners/TicketSourceBanner.vue";
 import ShortcutsModal from "@/components/modals/ShortcutsModal.vue";
 import SettingsModal from "@/components/Settings/SettingsModal.vue";
 import {

@@ -3,20 +3,27 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from helpdesk.api.banners import BANNERS, get_banners, refresh_trial
+from helpdesk.api.banners import (
+    BANNERS,
+    get_banners,
+    get_scripts_using_old_source_field,
+    refresh_trial,
+)
+from helpdesk.integrations.frappe_cloud import TRIAL_CACHE_KEY
 from helpdesk.test_utils import (
-    clear_trial_cache,
     create_agent,
     create_contact,
     dismiss_banner_as,
     fake_cloud_settings,
     make_agent_manager,
+    make_sla,
     show_only_banners,
     unique_email,
 )
 
 PORTAL_BANNER = "customer_portal_permission"
 FIELD_BANNER = "ticket_field_permission"
+SOURCE_BANNER = "ticket_source"
 
 
 def banner_names() -> list[str]:
@@ -49,7 +56,7 @@ class TestBanners(IntegrationTestCase):
     def test_agents_and_customers_see_no_banners(self) -> None:
         agent = create_agent(unique_email("banner-agent")).name
         customer = create_contact("Banner Customer", unique_email("banner-customer"))
-        show_only_banners(PORTAL_BANNER, FIELD_BANNER)
+        show_only_banners(PORTAL_BANNER, FIELD_BANNER, SOURCE_BANNER)
         for user in (agent, customer["user"]):
             with self.subTest(user=user), self.set_user(user):
                 self.assertEqual(banner_names(), [])
@@ -63,6 +70,42 @@ class TestBanners(IntegrationTestCase):
         self.assertEqual(
             publish_realtime.call_args.args[0], "helpdesk:settings-updated"
         )
+
+    def test_source_banner_lists_scripts_using_the_old_field(self) -> None:
+        # the test site may already hold leftovers of its own
+        existing = get_scripts_using_old_source_field()
+        old_check = "if doc.via_customer_portal: pass"
+        form_script = make_script("HD Form Script", "Old Form Script", old_check)
+        sla = make_sla("Old Field SLA", condition="doc.via_customer_portal == 1")
+        sla_item = {"doctype": "HD Service Level Agreement", "name": sla.name}
+        desk_scripts = [
+            make_script("Client Script", "Old Client Script", old_check),
+            make_script("Server Script", "Old API Script", old_check, dt=None),
+            make_script("Server Script", "Old Server Script", old_check),
+        ]
+        make_script("Server Script", "Updated Server Script", "doc.source == 'Portal'")
+        # `_` is a LIKE wildcard, so the spaced words must not match
+        make_script("Server Script", "Comment Only", "# raised via customer portal")
+        has_issue = frappe.db.exists("DocType", "Issue")
+        if has_issue and frappe.get_meta("Issue").has_field("via_customer_portal"):
+            # ERPNext's Issue still has its own field, so these scripts work
+            make_script("Client Script", "Issue Client Script", old_check, dt="Issue")
+            make_script("Server Script", "Issue Server Script", old_check, dt="Issue")
+        alerts = [make_notification("Old Notification"), make_webhook("Old Webhook")]
+        show_only_banners(SOURCE_BANNER)
+
+        banners = get_banners()
+        self.assertEqual([banner["name"] for banner in banners], [SOURCE_BANNER])
+        self.assertCountEqual(
+            banners[0]["scripts"],
+            [form_script, *desk_scripts, sla_item, *alerts, *existing],
+        )
+        # a plain manager only gets what they can open
+        manager = make_agent_manager("source-banner-manager")
+        with self.set_user(manager):
+            self.assertEqual(get_banners()[0]["scripts"], [form_script, sla_item])
+        dismiss_banner_as(manager, SOURCE_BANNER)
+        self.assertEqual(banner_names(), [])
 
     def test_unknown_banner_is_rejected(self) -> None:
         with self.assertRaises(frappe.ValidationError):
@@ -78,16 +121,66 @@ class TestBanners(IntegrationTestCase):
         self.assertEqual(banner_names(), [PORTAL_BANNER])
 
 
+def make_script(
+    doctype: str, name: str, script: str, dt: str | None = "HD Ticket"
+) -> dict:
+    """Insert a script of `doctype` on `dt` (an API script when None) and
+    return it as the banner lists it."""
+    doc = {"doctype": doctype, "script": script, "__newname": name}
+    # an enabled server script stays in the cached script map after rollback
+    if doctype == "Server Script" and dt:
+        doc.update(
+            disabled=1,
+            script_type="DocType Event",
+            reference_doctype=dt,
+            doctype_event="Before Save",
+        )
+    elif doctype == "Server Script":
+        doc.update(disabled=1, script_type="API", api_method=frappe.scrub(name))
+    else:
+        doc.update(dt=dt, enabled=0)
+    frappe.get_doc(doc).insert(set_name=name)
+    return {"doctype": doctype, "name": name}
+
+
+def make_notification(name: str) -> dict:
+    frappe.get_doc(
+        doctype="Notification",
+        subject=name,
+        document_type="HD Ticket",
+        event="New",
+        channel="System Notification",
+        recipients=[{"receiver_by_role": "System Manager"}],
+        condition="doc.via_customer_portal",
+        enabled=0,
+    ).insert(set_name=name)
+    return {"doctype": "Notification", "name": name}
+
+
+def make_webhook(name: str) -> dict:
+    # validate() evaluates the condition, so skip it as a pre-migration row would
+    frappe.get_doc(
+        doctype="Webhook",
+        name=name,
+        webhook_doctype="HD Ticket",
+        webhook_docevent="after_insert",
+        request_url="http://localhost",
+        condition="doc.via_customer_portal",
+        enabled=0,
+    ).db_insert()
+    return {"doctype": "Webhook", "name": name}
+
+
 ACTIVE_TRIAL = {"state": "Active", "days_left": 10}
-ENDED_TRIAL = {"state": "Ended", "days_left": 0}
 
 
 class TestTrialBanner(IntegrationTestCase):
     def setUp(self) -> None:
         frappe.set_user("Administrator")
         show_only_banners()
-        clear_trial_cache("Administrator")
-        self.addCleanup(clear_trial_cache, "Administrator")
+        # redis is not rolled back between tests
+        frappe.cache.delete_value(TRIAL_CACHE_KEY)
+        self.addCleanup(frappe.cache.delete_value, TRIAL_CACHE_KEY)
 
     def use_cloud(self, trial: dict | None):
         return self.enterContext(patch(CLOUD_SETTINGS, fake_cloud_settings(trial)))
@@ -119,16 +212,18 @@ class TestTrialBanner(IntegrationTestCase):
         refresh_trial()
         self.assertIsNone(self.trial_banner())
 
-    def test_dismissing_hides_an_active_trial_for_that_user(self) -> None:
-        self.use_cloud(ACTIVE_TRIAL)
-        publish_realtime = dismiss_banner_as("Administrator", "trial")
-        self.assertIsNone(self.trial_banner())
-        self.assertEqual(publish_realtime.call_args.kwargs["user"], "Administrator")
+    def test_failed_refresh_keeps_the_last_trial(self) -> None:
+        cloud_settings = self.use_cloud(ACTIVE_TRIAL)
+        self.trial_banner()
+        cloud_settings.get_billing.side_effect = frappe.ValidationError
+        refresh_trial()
+        self.assertEqual(self.trial_banner()["trial"], ACTIVE_TRIAL)
 
-    def test_ended_trial_cannot_be_dismissed(self) -> None:
-        self.use_cloud(ENDED_TRIAL)
-        dismiss_banner_as("Administrator", "trial")
-        self.assertEqual(self.trial_banner()["trial"], ENDED_TRIAL)
+    def test_trial_cannot_be_dismissed(self) -> None:
+        self.use_cloud(ACTIVE_TRIAL)
+        with self.assertRaises(frappe.ValidationError):
+            dismiss_banner_as("Administrator", "trial")
+        self.assertEqual(self.trial_banner()["trial"], ACTIVE_TRIAL)
 
     def test_no_trial_without_cloud_settings(self) -> None:
         self.use_cloud(ACTIVE_TRIAL).is_cloud_settings_enabled.return_value = False
