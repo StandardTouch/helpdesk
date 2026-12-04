@@ -60,20 +60,13 @@ def is_agent(user: str | None = None) -> bool:
 def is_desk_user(user: str | None = None) -> bool:
     """
     Check whether `user` belongs in the Frappe desk (`/app`) rather than the
-    helpdesk portal: Administrator, System Managers and anyone mapped to an
-    Employee record. Users without an Employee record (new helpdesk customers)
-    stay in the portal, whatever roles they hold.
+    helpdesk portal. Only Website Users (helpdesk customers) stay in the
+    portal; every System User, including Administrator, goes to the desk.
     """
     user = user or frappe.session.user
     if user == "Guest":
         return False
-    if user == "Administrator" or "System Manager" in frappe.get_roles(user):
-        return True
-    # Employee doctype only exists when HRMS/ERPNext is installed
-    return bool(
-        frappe.db.exists("DocType", "Employee")
-        and frappe.db.exists("Employee", {"user_id": user})
-    )
+    return frappe.db.get_value("User", user, "user_type") == "System User"
 
 
 def get_post_login_path(user: str | None = None) -> str:
