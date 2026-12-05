@@ -64,6 +64,7 @@ website_redirects = [
         "source": r"/login(?!\?.*classic=1)(\?.*)?",
         "target": "/helpdesk/login",
         "match_with_query_string": True,
+        "forward_query_parameters": True,
     },
 ]
 

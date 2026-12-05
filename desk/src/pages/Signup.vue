@@ -507,6 +507,11 @@ const mode = ref<"signup" | "signin" | "forgot">(
   props.defaultMode === "signin" ? "signin" : props.defaultMode === "forgot" ? "forgot" : "signup"
 );
 const oauthProviders = ref<any[]>([]);
+// ?redirect-to= honoured only for Frappe OAuth endpoints (the Raven mobile app's authorize URL)
+const redirectTo = (() => {
+  const r = new URLSearchParams(window.location.search).get("redirect-to") || "";
+  return r.startsWith("/api/method/frappe.integrations.oauth2.") ? r : "";
+})();
 
 onMounted(async () => {
   if (window.location.pathname.endsWith("/forgot-password")) {
@@ -515,7 +520,7 @@ onMounted(async () => {
     mode.value = "signin";
   }
   try {
-    const res = await call("helpdesk.api.auth.oauth_providers");
+    const res = await call("helpdesk.api.auth.oauth_providers", { redirect_to: redirectTo });
     if (Array.isArray(res)) {
       oauthProviders.value = res;
     }
@@ -661,7 +666,7 @@ async function handleSignin() {
 
     try {
       const redirectUrl = await call("helpdesk.api.auth.get_post_login_redirect");
-      window.location.href = redirectUrl || "/helpdesk/my-tickets";
+      window.location.href = redirectTo || redirectUrl || "/helpdesk/my-tickets";
     } catch {
       window.location.href = "/helpdesk/my-tickets";
     }
@@ -680,7 +685,7 @@ async function handleSignin() {
 async function handleSocialLogin(provider: string) {
   errorMessage.value = "";
   try {
-    const res = await call("helpdesk.api.auth.oauth_providers");
+    const res = await call("helpdesk.api.auth.oauth_providers", { redirect_to: redirectTo });
     const match =
       res &&
       res.find(

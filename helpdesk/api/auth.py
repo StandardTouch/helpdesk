@@ -154,10 +154,14 @@ def set_user_email_accounts(email_accounts: list[str]):
 
 
 @frappe.whitelist(allow_guest=True)
-def oauth_providers():
+def oauth_providers(redirect_to: str | None = None):
     from frappe.utils.html_utils import get_icon_html
     from frappe.utils.oauth import get_oauth2_authorize_url, get_oauth_keys
     from frappe.utils.password import get_decrypted_password
+
+    # only Frappe's OAuth endpoints (the Raven app's authorize URL); anything else keeps role-based routing
+    if not redirect_to or not redirect_to.startswith("/api/method/frappe.integrations.oauth2."):
+        redirect_to = "/helpdesk"
 
     out = []
     providers = frappe.get_all(
@@ -189,7 +193,7 @@ def oauth_providers():
                 {
                     "name": provider.name,
                     "provider_name": provider.provider_name,
-                    "auth_url": get_oauth2_authorize_url(provider.name, "/helpdesk"),
+                    "auth_url": get_oauth2_authorize_url(provider.name, redirect_to),
                     "icon": icon,
                 }
             )

@@ -258,6 +258,11 @@ router.beforeEach(async (to, _, next) => {
   }
 
   if (isAuthPage) {
+    const r = new URLSearchParams(window.location.search).get("redirect-to") || "";
+    if (r.startsWith("/api/method/frappe.integrations.oauth2.")) {
+      window.location.href = r;
+      return;
+    }
     // Already signed in and opened the login/signup page: Administrators,
     // System Managers and Employees belong in the desk. Opening /helpdesk
     // deliberately (e.g. from the apps screen) is left alone so they can
