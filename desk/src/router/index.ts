@@ -1,3 +1,4 @@
+import { getOauthRedirect } from "@/composables/oauthRedirect";
 import { useScreenSize } from "@/composables/screen";
 import { useAuthStore } from "@/stores/auth";
 import { useUserStore } from "@/stores/user";
@@ -258,9 +259,9 @@ router.beforeEach(async (to, _, next) => {
   }
 
   if (isAuthPage) {
-    const r = new URLSearchParams(window.location.search).get("redirect-to") || "";
-    if (r.startsWith("/api/method/frappe.integrations.oauth2.")) {
-      window.location.href = r;
+    const oauthRedirect = getOauthRedirect();
+    if (oauthRedirect) {
+      window.location.href = oauthRedirect;
       return;
     }
     // Already signed in and opened the login/signup page: Administrators,

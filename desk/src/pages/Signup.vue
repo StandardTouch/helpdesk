@@ -490,6 +490,7 @@
 
 <script setup lang="ts">
 import { reactive, ref, onMounted } from "vue";
+import { getOauthRedirect } from "@/composables/oauthRedirect";
 import { call } from "frappe-ui";
 import StandardTouchLogo from "@/assets/logos/StandardTouchLogo.vue";
 import StandardTouchIcon from "@/assets/logos/StandardTouchIcon.vue";
@@ -507,11 +508,7 @@ const mode = ref<"signup" | "signin" | "forgot">(
   props.defaultMode === "signin" ? "signin" : props.defaultMode === "forgot" ? "forgot" : "signup"
 );
 const oauthProviders = ref<any[]>([]);
-// ?redirect-to= honoured only for Frappe OAuth endpoints (the Raven mobile app's authorize URL)
-const redirectTo = (() => {
-  const r = new URLSearchParams(window.location.search).get("redirect-to") || "";
-  return r.startsWith("/api/method/frappe.integrations.oauth2.") ? r : "";
-})();
+const redirectTo = getOauthRedirect();
 
 onMounted(async () => {
   if (window.location.pathname.endsWith("/forgot-password")) {

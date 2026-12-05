@@ -1,3 +1,5 @@
+from urllib.parse import urlparse
+
 import frappe
 
 from helpdesk.utils import (
@@ -159,8 +161,12 @@ def oauth_providers(redirect_to: str | None = None):
     from frappe.utils.oauth import get_oauth2_authorize_url, get_oauth_keys
     from frappe.utils.password import get_decrypted_password
 
-    # only Frappe's OAuth endpoints (the Raven app's authorize URL); anything else keeps role-based routing
-    if not redirect_to or not redirect_to.startswith("/api/method/frappe.integrations.oauth2."):
+    # only this site's Frappe OAuth endpoints (the Raven app's authorize URL, sent as an
+    # absolute URL); anything else keeps role-based routing
+    parsed = urlparse(redirect_to or "")
+    if parsed.netloc not in ("", frappe.local.request.host) or not parsed.path.startswith(
+        "/api/method/frappe.integrations.oauth2."
+    ):
         redirect_to = "/helpdesk"
 
     out = []
